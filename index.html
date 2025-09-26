@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Greedy Meshing для воксельной сетки 5x5x5</title>
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            font-family: Arial, sans-serif;
+            background: #1a1a2e;
+            color: white;
+        }
+        #container { 
+            position: relative; 
+            width: 100vw; 
+            height: 100vh; 
+        }
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            border-radius: 5px;
+            z-index: 100;
+        }
+        #controls {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            border-radius: 5px;
+            z-index: 100;
+        }
+        button {
+            background: #4CAF50;
+            border: none;
+            color: white;
+            padding: 8px 15px;
+            margin: 5px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        .slider-container {
+            margin: 10px 0;
+        }
+        label {
+            display: inline-block;
+            width: 150px;
+        }
+        input[type="range"] {
+            width: 200px;
+        }
+    </style>
+</head>
+<body>
+    <div id="container"></div>
+    <div id="info">
+        <h3>Greedy Meshing для сетки 5×5×5</h3>
+        <p>Исходные воксели: <span id="voxelCount">125</span></p>
+        <p>Количество граней после оптимизации: <span id="faceCount">0</span></p>
+        <p>Эффективность: <span id="efficiency">0%</span></p>
+    </div>
+    <div id="controls">
+        <button id="toggleMode">Режим: Каркас</button>
+        <button id="resetView">Сбросить вид</button>
+        <div class="slider-container">
+            <label for="voxelDensity">Плотность вокселей:</label>
+            <input type="range" id="voxelDensity" min="0" max="100" value="100">
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.min.js"></script>
+    
+    <script>
+        // Инициализация сцены, камеры и рендерера
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1a1a2e);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(8, 8, 8);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.getElementById('container').appendChild(renderer.domElement);
+        
+        // Добавление OrbitControls для управления камерой
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        
+        // Добавление освещения
+        const ambientLight = new THREE.AmbientLight(0x404040, 0.4);
+        scene.add(ambientLight);
+        
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(10, 10, 5);
+        scene.add(directionalLight);
+        
+        // Создание сетки 5x5x5 вокселей
+        const gridSize = 5;
+        const voxelCount = gridSize * gridSize * gridSize;
+        
+        // Функция для создания случайного набора вокселей
+        function createRandomVoxels(density = 100) {
+            const voxels = new Uint8Array(voxelCount);
+            for (let i = 0; i < voxelCount; i++) {
+                voxels[i] = Math.random() * 100 < density ? 1 : 0;
+            }
+            return voxels;
+        }
+        
+        // Функция для получения значения вокселя по координатам
+        function getVoxel(x, y, z, voxels) {
+            if (x < 0 || x >= gridSize || y < 0 || y >= gridSize || z < 0 || z >= gridSize) {
+                return 0;
+            }
+            return voxels[x + y * gridSize + z * gridSize * gridSize];
+        }
+        
+        // Greedy Meshing алгоритм
+        function greedyMeshing(voxels) {
+            const quads = [];
+            const visited = new Set();
+            
+            // Функция для создания квада (прямоугольника)
+            function addQuad(normal, x, y, z, width, height) {
+                quads.push({ normal, x, y, z, width, height });
+            }
+            
+            // Проверяем, была ли уже обработана эта позиция
+            function isVisited(x, y, z, dir) {
+                return visited.has(`${x},${y},${z},${dir}`);
+            }
+            
+            function markVisited(x, y, z, dir) {
+                visited.add(`${x},${y},${z},${dir}`);
+            }
+            
+            // Объединение вокселей по осям
+            for (let y = 0; y < gridSize; y++) {
+                for (let z = 0; z < gridSize; z++) {
+                    for (let x = 0; x < gridSize; x++) {
+                        if (getVoxel(x, y, z, voxels) === 0) continue;
+                        
+                        // Проверяем, нужно ли создавать грань в направлении -X
+                        if (getVoxel(x - 1, y, z, voxels) === 0 && !isVisited(x, y, z, '-x')) {
+                            let height = 1;
+                            // Расширяем вверх по Y
+                            while (y + height < gridSize && 
+                                   getVoxel(x, y + height, z, voxels) !== 0 && 
+                                   getVoxel(x - 1, y + height, z, voxels) === 0 &&
+                                   !isVisited(x, y + height, z, '-x')) {
+                                height++;
+                            }
+                            
+                            let width = 1;
+                            // Расширяем вперед по Z
+                            while (z + width < gridSize && 
+                                   getVoxel(x, y, z + width, voxels) !== 0 && 
+                                   getVoxel(x - 1, y, z + width, voxels) === 0) {
+                                // Проверяем, что высота совпадает
+                                let valid = true;
+                                for (let dy = 0; dy < height; dy++) {
+                                    if (getVoxel(x, y + dy, z + width, voxels) === 0 || 
+                                        getVoxel(x - 1, y + dy, z + width, voxels) !== 0 ||
+                                        isVisited(x, y + dy, z + width, '-x')) {
+                                            valid = false;
+                                            break;
+                                    }
+                                }
+                                if (!valid) break;
+                                width++;
+                            }
+                            
+                            // Помечаем все обработанные позиции
+                            for (let dz = 0; dz < width; dz++) {
+                                for (let dy = 0; dy < height; dy++) {
+                                    markVisited(x, y + dy, z + dz, '-x');
+                                }
+                            }
+                            
+                            addQuad([-1, 0, 0], x, y, z, width, height);
+                        }
+                        
+                        // Грань в направлении +X
+                        if (getVoxel(x + 1, y, z, voxels) === 0 && !isVisited(x, y, z, '+x')) {
+                            let height = 1;
+                            while (y + height < gridSize && 
+                                   getVoxel(x, y + height, z, voxels) !== 0 && 
+                                   getVoxel(x + 1, y + height, z, voxels) === 0 &&
+                                   !isVisited(x, y + height, z, '+x')) {
+                                height++;
+                            }
+                            
+                            let width = 1;
+                            while (z + width < gridSize && 
+                                   getVoxel(x, y, z + width, voxels) !== 0 && 
+                                   getVoxel(x + 1, y, z + width, voxels) === 0) {
+                                let valid = true;
+                                for (let dy = 0; dy < height; dy++) {
+                                    if (getVoxel(x, y + dy, z + width, voxels) === 0 || 
+                                        getVoxel(x + 1, y + dy, z + width, voxels) !== 0 ||
+                                        isVisited(x, y + dy, z + width, '+x')) {
+                                            valid = false;
+                                            break;
+                                    }
+                                }
+                                if (!valid) break;
+                                width++;
+                            }
+                            
+                            for (let dz = 0; dz < width; dz++) {
+                                for (let dy = 0; dy < height; dy++) {
+                                    markVisited(x, y + dy, z + dz, '+x');
+                                }
+                            }
+                            
+                            addQuad([1, 0, 0], x + 1, y, z, width, height);
+                        }
+                        
+                        // Грань в направлении -Y
+                        if (getVoxel(x, y - 1, z, voxels) === 0 && !isVisited(x, y, z, '-y')) {
+                            let depth = 1;
+                            while (z + depth < gridSize && 
+                                   getVoxel(x, y, z + depth, voxels) !== 0 && 
+                                   getVoxel(x, y - 1, z + depth, voxels) === 0 &&
+                                   !isVisited(x, y, z + depth, '-y')) {
+                                depth++;
+                            }
+                            
+                            let width = 1;
+                            while (x + width < gridSize && 
+                                   getVoxel(x + width, y, z, voxels) !== 0 && 
+                                   getVoxel(x + width, y - 1, z, voxels) === 0) {
+                                let valid = true;
+                                for (let dz = 0; dz < depth; dz++) {
+                                    if (getVoxel(x + width, y, z + dz, voxels) === 0 || 
+                                        getVoxel(x + width, y - 1, z + dz, voxels) !== 0 ||
+                                        isVisited(x + width, y, z + dz, '-y')) {
+                                            valid = false;
+                                            break;
+                                    }
+                                }
+                                if (!valid) break;
+                                width++;
+                            }
+                            
+                            for (let dx = 0; dx < width; dx++) {
+                                for (let dz = 0; dz < depth; dz++) {
+                                    markVisited(x + dx, y, z + dz, '-y');
+                                }
+                            }
+                            
+                            addQuad([0, -1, 0], x, y, z, width, depth);
+                        }
+                        
+                        // Грань в направлении +Y
+                        if (getVoxel(x, y + 1, z, voxels) === 0 && !isVisited(x, y, z, '+y')) {
+                            let depth = 1;
+                            while (z + depth < gridSize && 
+                                   getVoxel(x, y, z + depth, voxels) !== 0 && 
+                                   getVoxel(x, y + 1, z + depth, voxels) === 0 &&
+                                   !isVisited(x, y, z + depth, '+y')) {
+                                depth++;
+                            }
+                            
+                            let width = 1;
+                            while (x + width < gridSize && 
+                                   getVoxel(x + width, y, z, voxels) !== 0 && 
+                                   getVoxel(x + width, y + 1, z, voxels) === 0) {
+                                let valid = true;
+                                for (let dz = 0; dz < depth; dz++) {
+                                    if (getVoxel(x + width, y, z + dz, voxels) === 0 || 
+                                        getVoxel(x + width, y + 1, z + dz, voxels) !== 0 ||
+                                        isVisited(x + width, y, z + dz, '+y')) {
+                                            valid = false;
+                                            break;
+                                    }
+                                }
+                                if (!valid) break;
+                                width++;
+                            }
+                            
+                            for (let dx = 0; dx < width; dx++) {
+                                for (let dz = 0; dz < depth; dz++) {
+                                    markVisited(x + dx, y, z + dz, '+y');
+                                }
+                            }
+                            
+                            addQuad([0, 1, 0], x, y + 1, z, width, depth);
+                        }
+                        
+                        // Грань в направлении -Z
+                        if (getVoxel(x, y, z - 1, voxels) === 0 && !isVisited(x, y, z, '-z')) {
+                            let height = 1;
+                            while (y + height < gridSize && 
+                                   getVoxel(x, y + height, z, voxels) !== 0 && 
+                                   getVoxel(x, y + height, z - 1, voxels) === 0 &&
+                                   !isVisited(x, y + height, z, '-z')) {
+                                height++;
+                            }
+                            
+                            let width = 1;
+                            while (x + width < gridSize && 
+                                   getVoxel(x + width, y, z, voxels) !== 0 && 
+                                   getVoxel(x + width, y, z - 1, voxels) === 0) {
+                                let valid = true;
+                                for (let dy = 0; dy < height; dy++) {
+                                    if (getVoxel(x + width, y + dy, z, voxels) === 0 || 
+                                        getVoxel(x + width, y + dy, z - 1, voxels) !== 0 ||
+                                        isVisited(x + width, y + dy, z, '-z')) {
+                                            valid = false;
+                                            break;
+                                    }
+                                }
+                                if (!valid) break;
+                                width++;
+                            }
+                            
+                            for (let dx = 0; dx < width; dx++) {
+                                for (let dy = 0; dy < height; dy++) {
+                                    markVisited(x + dx, y + dy, z, '-z');
+                                }
+                            }
+                            
+                            addQuad([0, 0, -1], x, y, z, width, height);
+                        }
+                        
+                        // Грань в направлении +Z
+                        if (getVoxel(x, y, z + 1, voxels) === 0 && !isVisited(x, y, z, '+z')) {
+                            let height = 1;
+                            while (y + height < gridSize && 
+                                   getVoxel(x, y + height, z, voxels) !== 0 && 
+                                   getVoxel(x, y + height, z + 1, voxels) === 0 &&
+                                   !isVisited(x, y + height, z, '+z')) {
+                                height++;
+                            }
+                            
+                            let width = 1;
+                            while (x + width < gridSize && 
+                                   getVoxel(x + width, y, z, voxels) !== 0 && 
+                                   getVoxel(x + width, y, z + 1, voxels) === 0) {
+                                let valid = true;
+                                for (let dy = 0; dy < height; dy++) {
+                                    if (getVoxel(x + width, y + dy, z, voxels) === 0 || 
+                                        getVoxel(x + width, y + dy, z + 1, voxels) !== 0 ||
+                                        isVisited(x + width, y + dy, z, '+z')) {
+                                            valid = false;
+                                            break;
+                                    }
+                                }
+                                if (!valid) break;
+                                width++;
+                            }
+                            
+                            for (let dx = 0; dx < width; dx++) {
+                                for (let dy = 0; dy < height; dy++) {
+                                    markVisited(x + dx, y + dy, z, '+z');
+                                }
+                            }
+                            
+                            addQuad([0, 0, 1], x, y, z + 1, width, height);
+                        }
+                    }
+                }
+            }
+            
+            return quads;
+        }
+        
+        // Создаем геометрию для Three.js из квадов
+        function createGeometryFromQuads(quads) {
+            const geometry = new THREE.BufferGeometry();
+            const vertices = [];
+            const normals = [];
+            const indices = [];
+            const colors = [];
+            
+            let vertexIndex = 0;
+            
+            quads.forEach(quad => {
+                const [nx, ny, nz] = quad.normal;
+                const { x, y, z, width, height } = quad;
+                
+                // Определяем вершины в зависимости от направления нормали
+                let v1, v2, v3, v4;
+                
+                if (nx !== 0) { // X направление
+                    v1 = [x, y, z];
+                    v2 = [x, y + height, z];
+                    v3 = [x, y + height, z + width];
+                    v4 = [x, y, z + width];
+                } else if (ny !== 0) { // Y направление
+                    v1 = [x, y, z];
+                    v2 = [x + width, y, z];
+                    v3 = [x + width, y, z + height];
+                    v4 = [x, y, z + height];
+                } else { // Z направление
+                    v1 = [x, y, z];
+                    v2 = [x + width, y, z];
+                    v3 = [x + width, y + height, z];
+                    v4 = [x, y + height, z];
+                }
+                
+                // Добавляем вершины
+                vertices.push(...v1, ...v2, ...v3, ...v4);
+                
+                // Нормали (одинаковые для всех вершин квада)
+                for (let i = 0; i < 4; i++) {
+                    normals.push(nx, ny, nz);
+                }
+                
+                // Цвета в зависимости от направления нормали
+                const color = new THREE.Color();
+                if (nx > 0) color.setRGB(1, 0.2, 0.2);   // Красный для +X
+                else if (nx < 0) color.setRGB(0.8, 0.1, 0.1); // Темно-красный для -X
+                else if (ny > 0) color.setRGB(0.2, 1, 0.2);   // Зеленый для +Y
+                else if (ny < 0) color.setRGB(0.1, 0.8, 0.1); // Темно-зеленый для -Y
+                else if (nz > 0) color.setRGB(0.2, 0.2, 1);   // Синий для +Z
+                else color.setRGB(0.1, 0.1, 0.8);             // Темно-синий для -Z
+                
+                for (let i = 0; i < 4; i++) {
+                    colors.push(color.r, color.g, color.b);
+                }
+                
+                // Индексы для двух треугольников
+                indices.push(
+                    vertexIndex, vertexIndex + 1, vertexIndex + 2,
+                    vertexIndex, vertexIndex + 2, vertexIndex + 3
+                );
+                
+                vertexIndex += 4;
+            });
+            
+            // Устанавливаем атрибуты геометрии
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+            geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+            geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            geometry.setIndex(indices);
+            
+            return geometry;
+        }
+        
+        // Создаем материал с поддержкой вершинных цветов
+        const material = new THREE.MeshLambertMaterial({ 
+            vertexColors: true,
+            side: THREE.DoubleSide
+        });
+        
+        let currentMesh = null;
+        let isWireframe = false;
+        
+        // Функция для создания и отображения меша
+        function createMesh(density = 100) {
+            // Удаляем предыдущий меш, если он существует
+            if (currentMesh) {
+                scene.remove(currentMesh);
+            }
+            
+            // Создаем воксели с заданной плотностью
+            const voxels = createRandomVoxels(density);
+            
+            // Применяем greedy meshing
+            const quads = greedyMeshing(voxels);
+            
+            // Создаем геометрию
+            const geometry = createGeometryFromQuads(quads);
+            
+            // Создаем меш
+            currentMesh = new THREE.Mesh(geometry, material);
+            currentMesh.position.set(-gridSize/2, -gridSize/2, -gridSize/2); // Центрируем сетку
+            
+            // Устанавливаем режим отображения
+            material.wireframe = isWireframe;
+            
+            scene.add(currentMesh);
+            
+            // Обновляем информацию
+            document.getElementById('voxelCount').textContent = voxels.filter(v => v === 1).length;
+            document.getElementById('faceCount').textContent = quads.length;
+            const efficiency = ((1 - quads.length / (voxels.filter(v => v === 1).length * 6)) * 100).toFixed(1);
+            document.getElementById('efficiency').textContent = `${efficiency}%`;
+        }
+        
+        // Обработчики событий для элементов управления
+        document.getElementById('toggleMode').addEventListener('click', () => {
+            isWireframe = !isWireframe;
+            material.wireframe = isWireframe;
+            document.getElementById('toggleMode').textContent = isWireframe ? 'Режим: Сплошной' : 'Режим: Каркас';
+        });
+        
+        document.getElementById('resetView').addEventListener('click', () => {
+            controls.reset();
+        });
+        
+        document.getElementById('voxelDensity').addEventListener('input', (e) => {
+            createMesh(e.target.value);
+        });
+        
+        // Обработка изменения размера окна
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+        
+        // Создаем начальный меш
+        createMesh(100);
+        
+        // Анимация
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        
+        animate();
+    </script>
+</body>
+</html>
